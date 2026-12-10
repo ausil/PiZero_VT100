@@ -12,8 +12,11 @@
   - [Main Features](#main-features)
   - [Compile Environment Setup](#compile-environment-setup)
     - [Make Targets](#make-targets)
+    - [Get the Sources](#get-the-sources)
     - [macOS (tested)](#macos-tested)
     - [Important Note about Homebrew formulas](#important-note-about-homebrew-formulas)
+    - [Linux (Fedora, tested)](#linux-fedora-tested)
+    - [Important Note about Fedora gcc-arm-linux-gnu](#important-note-about-fedora-gcc-arm-linux-gnu)
   - [Configuration](#configuration)
     - [Configuration File: VT100.txt](#configuration-file-vt100txt)
     - [Available Options](#available-options)
@@ -187,7 +190,17 @@ The following table lists the implemented Make targets available from `VT100/Mak
 
 This project needs a **complete bare-metal Arm GNU toolchain** (compiler + target C library headers like `stdint.h`).
 
+### Get the Sources
 
+The Circle framework (`third_party/circle`) and `vttest` are git submodules, and Circle has nested submodules of its own (WLAN `hostap`, `lvgl`). Clone with submodules, or initialize them in an existing checkout:
+
+```bash
+git clone --recursive <repository-url>
+# or, in an existing checkout:
+git submodule update --init --recursive
+```
+
+Circle's `configure` and `makeall` scripts live in `third_party/circle`, not in the repository root.
 
 ### macOS (tested)
 
@@ -201,7 +214,7 @@ brew install --cask gcc-arm-embedded
 Configure Circle to use the full toolchain path explicitly:
 
 ```bash
-cd /Users/ralf/Projekte/VT100_Circle
+cd <repo>/third_party/circle
 ./configure -f -p /Applications/ArmGNUToolchain/15.2.rel1/arm-none-eabi/bin/arm-none-eabi-
 ```
 
@@ -216,15 +229,51 @@ printf '#include <stdint.h>\nint main(void){return 0;}\n' | \
 Build steps:
 
 ```bash
-cd /Users/ralf/Projekte/VT100_Circle
+cd <repo>/third_party/circle
 ./makeall
-cd VT100
+cd <repo>/VT100
 make -j4
 ```
 
 ### Important Note about Homebrew formulas
 
 The Homebrew formula `arm-none-eabi-gcc` may be built without target headers (`--without-headers`), which can cause errors like `fatal error: stdint.h: No such file or directory`. The `gcc-arm-embedded` cask provides the complete toolchain required by this project.
+
+### Linux (Fedora, tested)
+
+Install the bare-metal Arm toolchain together with the newlib C library headers:
+
+```bash
+sudo dnf install make arm-none-eabi-gcc-cs arm-none-eabi-gcc-cs-c++ arm-none-eabi-binutils-cs arm-none-eabi-newlib
+```
+
+Verify the compiler and header availability:
+
+```bash
+cd <repo>/VT100
+make toolchain-check TOOLCHAIN_PREFIX=arm-none-eabi-
+```
+
+Configure Circle for the Raspberry Pi Zero (`-r 1`, 32-bit) and build its libraries:
+
+```bash
+cd <repo>/third_party/circle
+./configure -f -r 1 -p arm-none-eabi-
+./makeall
+```
+
+Build the firmware (result: `VT100/bin/kernel.img`):
+
+```bash
+cd <repo>/VT100
+make -j4
+```
+
+Note: the `TOOLCHAIN_PREFIX` default in `VT100/Makefile` is a macOS path, so pass `TOOLCHAIN_PREFIX=arm-none-eabi-` to `make toolchain-check` and `make toolchain-configure` on Linux. The regular build (`make`) takes the prefix from Circle's `Config.mk` and needs no override.
+
+### Important Note about Fedora gcc-arm-linux-gnu
+
+Fedora's `gcc-arm-linux-gnu` package (`arm-linux-gnu-` prefix) is **not** suitable. It is intended for building Linux kernels and ships no C library headers, so the build fails with errors like `fatal error: string.h: No such file or directory`. It is also configured for ARMv7-A, so its `libgcc.a` contains instructions the Pi Zero's ARMv6 CPU (ARM1176) cannot execute. Use the `arm-none-eabi-*` packages listed above.
 
 ## Configuration
 
@@ -805,9 +854,25 @@ This section collects practical checks and fixes for the most common setup and r
 
 Cause: incomplete ARM toolchain (compiler installed without target C library headers).
 
-Fix: follow section 5.1 (tool installation and configure command) and section 5.2 (Homebrew formula note) to install the complete toolchain and reconfigure Circle.
+Fix: install the complete toolchain and reconfigure Circle:
 
-Optional cleanup to avoid accidental compiler mismatch:
+- macOS: follow [macOS (tested)](#macos-tested) and the [Homebrew formula note](#important-note-about-homebrew-formulas).
+- Linux (Fedora): follow [Linux (Fedora, tested)](#linux-fedora-tested); `arm-none-eabi-newlib` provides the missing headers. Do not use `gcc-arm-linux-gnu` (see [the Fedora note](#important-note-about-fedora-gcc-arm-linux-gnu)).
+
+After switching toolchains, remove all objects built by the old compiler before rebuilding. `./makeall clean` does not cover the Circle addons the firmware links, so clean them as well:
+
+```bash
+cd <repo>/third_party/circle
+./makeall clean
+make -C addon/fatfs clean
+make -C addon/SDCard clean
+make -C addon/wlan clean
+make -C addon/wlan/hostap/wpa_supplicant -f Makefile.circle clean
+cd <repo>/VT100
+make clean
+```
+
+Optional cleanup on macOS to avoid accidental compiler mismatch:
 
 ```bash
 brew uninstall arm-none-eabi-gcc arm-none-eabi-binutils arm-none-eabi-gdb
